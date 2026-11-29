@@ -19,17 +19,27 @@
 ---
 
 ## 3. Current Project Status & Progress Tracker
-* ✅ **Git & Environment Setup:** Repository initialized, connected to GitHub (`main` branch), `.gitignore` configured for Java & Python, upgraded to **Java 21 LTS**.
-* ✅ **Phase 1 - Step 1 (`worker-python/`): COMPLETED & VERIFIED**
+* ✅ **Git & Environment Setup:** Repository initialized, connected to GitHub (`main` branch), `.gitignore` configured for Java, Python & local notes, upgraded to **Java 21 LTS**. Added root orchestration scripts (`start-all.bat`, `stop-all.bat`) and documentation (`Documentation.md`, `SETUP.md`).
+* ✅ **Phase 1 - Step 1 (`worker-python/`): COMPLETED, MODULARIZED & VERIFIED**
   * Python `venv` configured with `fastapi`, `uvicorn`, `torch`, `torchvision`, `pillow`, `python-multipart`.
+  * **Modular Architecture:** Split into `core/config.py`, `core/models.py`, `core/attacks.py`, `core/templates.py`, `main.py` (Port `8000`), and `evaluator.py` (Port `8001`).
   * **Research & Experimental Evolution (Important for Thesis):**
     * *Initial Baseline (FGSM):* Tested classic 1-step Fast Gradient Sign Method (Goodfellow et al., 2014) with `CenterCrop(224)`. Discovered two limitations: (1) cropping altered the original image aspect ratio, and (2) single-step linear perturbation on a non-linear 50-layer network only caused minor semantic shifts to neighboring classes (e.g., *Giant Panda* $\rightarrow$ *Lesser Panda*).
-    * *Upgraded Engine (PGD / I-FGSM):* Implemented iterative **Projected Gradient Descent** (Madry et al., 2018) with $L_\infty$ $\epsilon$-ball projection and differentiable bilinear interpolation (`F.interpolate` to $224 \times 224$). This preserves the full native resolution/aspect ratio of the original image while reliably crossing the ResNet-50 decision boundary into completely unrelated classes at imperceptible noise levels ($\epsilon \approx 0.03$, $7$ steps).
-  * Includes both the `POST /poison` REST endpoint and a built-in dark-mode test UI at `GET /` (`http://localhost:8000/`).
-* ⏳ **Phase 1 - Step 2 (`backend-java/`): NEXT UP**
-  * Java 21 + Spring Boot 3 Orchestrator (`POST /api/demo/protect`) using Virtual Threads, `RestClient`, and Strategy Pattern (`PoisoningStrategy` $\rightarrow$ `PgdStrategy`).
-* ⏳ **Phase 1 - Step 3 (`frontend/`): PENDING**
-  * Svelte 5 (Runes) + Tailwind CSS interactive dashboard (`http://localhost:5173`).
+    * *Upgraded Engine (Ensemble PGD + Momentum):* Implemented iterative **Projected Gradient Descent with Momentum (MI-FGSM / Ensemble PGD)** targeting `ResNet-50` + `MobileNet-V3-Large` simultaneously, with $L_\infty$ $\epsilon$-ball projection and differentiable bilinear interpolation (`F.interpolate` to $224 \times 224$). This preserves the full native resolution/aspect ratio of the original image while crossing decision boundaries at low noise levels ($\epsilon \approx 0.03$, $7$ steps).
+  * Includes `POST /poison`, built-in test UI at `GET /` (`http://localhost:8000/`), and `RequestValidationError` logging for 422 debugging.
+  * **Blind Evaluator (`evaluator.py`, Port `8001`):** Standalone FastAPI service exposing `POST /classify` to test both **White-Box** (`resnet50`, `mobilenet`) and **Black-Box** (`densenet` / DenseNet-121, `efficientnet` / EfficientNet-B0) models independently.
+* ✅ **Phase 1 - Step 2 (`backend-java/`): COMPLETED & VERIFIED**
+  * Renamed from `app/` to `backend-java/`; Spring Boot `3.3.5` on **Java 21 LTS** with Virtual Threads (`spring.threads.virtual.enabled=true`).
+  * `DemoController` (`POST /api/demo/protect`, `GET /api/demo/health`) using `RestClient` configured with `SimpleClientHttpRequestFactory()` (forcing HTTP/1.1 to avoid HTTP/2 `h2c` upgrade errors on Uvicorn) and `ByteArrayResource` overriding `getFilename()` for FastAPI `UploadFile` compatibility.
+  * `PoisonResponse` implemented as a Java 21 `record` DTO.
+  * *Next Refactor:* Extract `PoisoningStrategy` interface (`PgdStrategy`) from `DemoController` before starting Phase 2.
+* ✅ **Phase 1 - Step 3 (`frontend-svelte/`): COMPLETED**
+  * Built with Vite + **Svelte 5 (Runes: `$state`, `onclick`)** + **Tailwind CSS v4** (`@tailwindcss/vite`) on Port `5173`.
+  * `src/App.svelte` implements image upload & preview, `epsilon` and `steps` sliders, synchronous call to `POST http://localhost:8080/api/demo/protect`, Before/After comparison cards with PNG download, and 4 Blind Evaluator buttons (`densenet`, `efficientnet`, `resnet50`, `mobilenet`) calling `http://localhost:8001/classify`.
+  * *Optional Clean-up:* Split `App.svelte` into smaller components (e.g., upload/controls, comparison cards, blind evaluator panel).
+* ⏳ **Next Milestones (Pre-Phase 2 & Phase 2):**
+  * **Thesis Research Discussion (Hypothetical / Future Iteration):** Benchmark larger heterogeneous surrogate ensembles (e.g., 5–10 models including Vision Transformers like ViT/Swin) against held-out Black-Box targets to measure transferability vs. latency (motivating Phase 2 async architecture).
+  * **Phase 2:** Containerization (`docker-compose.yml`), Kafka (KRaft) + MinIO Claim Check, Redis + Bucket4j anti-scraping shield, Tarpits, and WebSocket monitoring.
 
 ---
 
@@ -37,18 +47,18 @@
 
 We are building **Distributed Data Poisoning App** in **two phases**. Always check which phase the user is currently asking about:
 
-### PHASE 1: Bare-Minimum MVP / Demo (CURRENT FOCUS)
-* **Goal:** Prove the end-to-end polyglot flow (`Svelte 5 -> Spring Boot 3 -> FastAPI/PyTorch`) and demonstrate live AI model deception using PGD (Iterative-FGSM).
+### PHASE 1: Bare-Minimum MVP / Demo (IMPLEMENTED)
+* **Goal:** Prove the end-to-end polyglot flow (`Svelte 5 -> Spring Boot 3 -> FastAPI/PyTorch`) and demonstrate live AI model deception + Black-Box/White-Box evaluation using Ensemble PGD + Momentum.
 * **No Databases / No Docker / No Message Brokers yet:** Everything runs **in-memory** via synchronous REST APIs.
 * **Flow:**
-  1. **Svelte 5 (`localhost:5173`)**: User uploads an image and selects `epsilon` (noise intensity, e.g., `0.01` to `0.08`) and optionally `steps` (PGD iterations, default `7`).
-  2. **Java 21 + Spring Boot 3 (`localhost:8080`)**: Receives `MultipartFile` at `POST /api/demo/protect`. Uses **Strategy Pattern** skeleton (`PoisoningStrategy` -> `PgdStrategy`) and `RestClient` to forward the image synchronously to Python.
-  3. **Python FastAPI + PyTorch (`localhost:8000`)**: Receives the image at `POST /poison`, runs initial inference on pre-trained `ResNet-50` (ImageNet weights), computes iterative gradients and applies **PGD** while preserving original dimensions via differentiable interpolation, runs post-poisoning inference, and returns a JSON containing:
+  1. **Svelte 5 (`localhost:5173`, `frontend-svelte/`)**: User uploads an image and selects `epsilon` (noise intensity, e.g., `0.01` to `0.08`) and `steps` (PGD iterations, default `7`).
+  2. **Java 21 + Spring Boot 3 (`localhost:8080`, `backend-java/`)**: Receives `MultipartFile` at `POST /api/demo/protect`. Uses `RestClient` (HTTP/1.1 via `SimpleClientHttpRequestFactory`) to forward the image synchronously to Python (ready to be wrapped in the **Strategy Pattern** `PoisoningStrategy` -> `PgdStrategy` for Phase 2).
+  3. **Python FastAPI + PyTorch (`localhost:8000`, `worker-python/`)**: Receives the image at `POST /poison`, runs initial inference on `ResNet-50` + `MobileNet-V3-Large`, computes iterative **Ensemble PGD + Momentum** gradients while preserving original dimensions via differentiable interpolation, runs post-poisoning inference, and returns a JSON containing:
      * `original_label` & `original_confidence`
      * `poisoned_label` & `poisoned_confidence`
      * `epsilon` & `steps`
      * `poisoned_image_base64`
-  4. **Svelte 5**: Renders a Before/After visual comparison showing the identical-looking images alongside the fooled AI predictions.
+  4. **Svelte 5 + Blind Evaluator (`localhost:8001`, `evaluator.py`)**: Renders a Before/After visual comparison with PNG download and allows testing the poisoned image against 4 classifiers (`densenet`, `efficientnet`, `resnet50`, `mobilenet`) via `POST http://localhost:8001/classify`.
 
 ### PHASE 2: Full Distributed Architecture (FINAL DISSERTATION)
 * **Containerization:** Fully orchestrated via `docker-compose.yml`.
@@ -62,31 +72,31 @@ We are building **Distributed Data Poisoning App** in **two phases**. Always che
 
 ## 5. Tech Stack & Strict Coding Conventions
 
-### A. Frontend (`frontend/`)
-* **Framework:** Svelte 5 (SvelteKit / Vite).
+### A. Frontend (`frontend-svelte/`)
+* **Framework:** Svelte 5 (Vite).
 * **CRITICAL SVELTE 5 RULE:** Always use **Svelte 5 Runes** (`$state`, `$derived`, `$effect`, `$props`). **NEVER** use legacy Svelte 3/4 syntax (`export let`, `$:`, `on:click` -> use `onclick` instead).
-* **Styling & UI:** Tailwind CSS + `shadcn-svelte` (Svelte 5 / Bits UI compatible) + Dark Mode UI.
-* **Port:** `5173` (Configure CORS in Spring Boot to allow `http://localhost:5173`).
+* **Styling & UI:** Tailwind CSS v4 (`@tailwindcss/vite` + `@import "tailwindcss";`) + Dark Mode UI.
+* **Port:** `5173` (CORS configured in Spring Boot and Python Blind Evaluator to allow `http://localhost:5173`).
 
-### B. Orchestrator & Security Shield (`backend-java/` or `app/`)
-* **Language & Framework:** Java 21 + Spring Boot 3.3+.
+### B. Orchestrator & Security Shield (`backend-java/`)
+* **Language & Framework:** Java 21 + Spring Boot 3.3.5.
 * **Conventions:**
   * Application Name: `distributed-data-poisoning-app`
   * Enable Java 21 Virtual Threads: `spring.threads.virtual.enabled=true`.
-  * Use modern Spring 6 / Boot 3 `RestClient` (not the deprecated `RestTemplate`) for synchronous HTTP calls to Python in Phase 1.
-  * Use Java `record` for DTOs (`PoisonRequest`, `PoisonResponse`).
+  * Use modern Spring 6 / Boot 3 `RestClient` with `SimpleClientHttpRequestFactory()` (HTTP/1.1) for synchronous multipart calls to FastAPI/Uvicorn in Phase 1.
+  * Use Java `record` for DTOs (`PoisonResponse`).
   * Keep the `PoisoningStrategy` interface clean so we can seamlessly swap synchronous REST calls (Phase 1) with Kafka + MinIO Claim Check publishing (Phase 2).
 * **Port:** `8080`.
 
 ### C. AI Worker Microservice (`worker-python/`)
 * **Language & Libraries:** Python 3.11+ (3.13), `fastapi`, `uvicorn`, `torch`, `torchvision`, `pillow`, `python-multipart`.
-* **AI Model:** `torchvision.models.resnet50(weights=ResNet50_Weights.DEFAULT)` set to `.eval()` mode.
-* **PGD (Iterative-FGSM) Mathematical Implementation:**
+* **AI Models:** Surrogate ensemble (`ResNet-50` + `MobileNet-V3-Large`) in `core/models.py` set to `.eval()` mode; plus `DenseNet-121` and `EfficientNet-B0` in `evaluator.py` for Black-Box verification.
+* **PGD (Iterative-FGSM + Momentum) Mathematical Implementation (`core/attacks.py`):**
   * Preserve full image aspect ratio; use differentiable `F.interpolate(x, size=(224, 224), mode="bilinear")` for model forward/backward passes.
   * Use standard ImageNet normalization (`mean=[0.485, 0.456, 0.406]`, `std=[0.229, 0.224, 0.225]`).
-  * Iteratively compute `CrossEntropyLoss` against the initial top-1 predicted class over `steps` iterations with step size $\alpha = \frac{\epsilon}{\text{steps}} \times 1.5$.
-  * Apply gradient ascent step (`x_adv = x_adv + alpha * grad.sign()`), project perturbation into the $L_\infty$ $\epsilon$-ball (`clamp(x_adv - x_clean, -epsilon, epsilon)`), and clamp pixel values to `[0, 1]` before encoding back to Base64 PNG.
-* **Port:** `8000`.
+  * Iteratively compute `CrossEntropyLoss` across the ensemble against initial predicted classes over `steps` iterations with step size $\alpha = \frac{\epsilon}{\text{steps}} \times 1.5$ and momentum decay $\mu = 0.9$.
+  * Apply gradient ascent step (`x_adv = x_adv + alpha * velocity.sign()`), project perturbation into the $L_\infty$ $\epsilon$-ball (`clamp(x_adv - x_clean, -epsilon, epsilon)`), and clamp pixel values to `[0, 1]` before encoding back to Base64 PNG.
+* **Ports:** `8000` (`main.py` - Poisoning Worker), `8001` (`evaluator.py` - Blind Evaluator).
 
 ---
 
@@ -94,9 +104,16 @@ We are building **Distributed Data Poisoning App** in **two phases**. Always che
 ```text
 distributed-data-poisoning-app/
 ├── CONTEXT.md                 # This file (AI Context, Architecture & Progress)
-├── GIT_CHEAT_SHEET.md         # Quick Git command reference
+├── Documentation.md           # Thesis & project technical documentation
+├── SETUP.md                   # Local setup instructions
+├── GIT_CHEAT_SHEET.md         # Local Git command reference (gitignored)
+├── start-all.bat              # Starts all Phase 1 services (5173, 8080, 8000, 8001)
+├── stop-all.bat               # Stops all Phase 1 services
 ├── docker-compose.yml         # Phase 2 (Kafka KRaft, MinIO, Redis, Kafka-UI)
-├── frontend/                  # Svelte 5 + Tailwind + shadcn-svelte (Port 5173)
-├── backend-java/ (or app/)    # Java 21 + Spring Boot 3 Orchestrator (Port 8080)
-└── worker-python/             # Python + FastAPI + PyTorch PGD Worker (Port 8000)
+├── frontend-svelte/           # Svelte 5 + Vite + Tailwind v4 (Port 5173)
+├── backend-java/              # Java 21 + Spring Boot 3 Orchestrator (Port 8080)
+└── worker-python/             # Python + FastAPI + PyTorch (Port 8000 & 8001)
+    ├── core/                  # config.py, models.py, attacks.py, templates.py
+    ├── main.py                # Ensemble PGD Poisoning Worker (Port 8000)
+    └── evaluator.py           # 4-Model Blind Evaluator (Port 8001)
 ```
