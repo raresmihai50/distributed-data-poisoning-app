@@ -4,13 +4,11 @@ Microserviciu: evaluator.py (Blind AI Evaluator / Scraper Bot Simulator)
 Port implicit: 8001 (Rulare: uvicorn evaluator:app --reload --port 8001)
 Rol în proiect:
   - Simulează un bot de web scraping sau un clasificator terț complet independent.
-  - Primește imagini „în orb” (fără să știe că au fost modificate sau ce clasă aveau inițial).
-  - Permite testarea pe 4 arhitecturi:
-      1. ResNet-50 (White-Box verification)
-      2. MobileNet-V3 (White-Box verification)
-      3. DenseNet-121 (True Black-Box - arhitectură neatinsă de atacator)
-      4. EfficientNet-B0 (True Black-Box - arhitectură neatinsă de atacator)
-  - Returnează Top-5 predicții cu procente de confidență.
+  - Primește imagini „în orb” (fără să știe că au fost modificate sau ce clasă aveau).
+  - Folosește registrul dinamic `core.models.get_model()` pentru a putea testa
+    oricare dintre cele 11 arhitecturi (CNN Clasice, Mobile, Moderne, ViT) ca
+    White-Box sau True Black-Box.
+  - Expune `GET /models` și `POST /classify` (returnează Top-5 predicții).
 ================================================================================
 """
 
@@ -23,15 +21,15 @@ import torch
 import torch.nn.functional as F
 import torchvision.transforms as T
 
-# Importăm constantele și modelele pre-încărcate
+# Importăm constantele ImageNet și managerul dinamic de modele
 from core.config import IMAGENET_MEAN, IMAGENET_STD
-from core.models import model_resnet, model_mobilenet, model_densenet, model_efficientnet, categories
+from core.models import get_model, list_available_models, categories
 from core.templates import EVALUATOR_HTML
 
 app = FastAPI(
-    title="Blind AI Evaluator (Multi-Model Scraper Simulator)",
-    description="Microserviciu de testare oarbă pe arhitecturi necunoscute de atacator",
-    version="1.1.0"
+    title="Blind AI Evaluator (Dynamic Multi-Model Scraper Simulator)",
+    description="Microserviciu de testare oarbă pe toate cele 11 arhitecturi din registru",
+    version="1.2.0"
 )
 
 app.add_middleware(
@@ -42,23 +40,20 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Dicționar de rutare pentru selectarea dinamică a modelului ales de utilizator
-MODELS_MAP = {
-    "resnet50": model_resnet,
-    "mobilenet": model_mobilenet,
-    "densenet": model_densenet,
-    "efficientnet": model_efficientnet
-}
-
 
 @app.get("/", response_class=HTMLResponse)
 def index():
     """
     Rădăcina serviciului (http://localhost:8001/):
-    Returnează interfața de testare oarbă unde utilizatorul poate încărca poza
-    otrăvită și selecta arhitectura dorită.
+    Returnează interfața demonstrativă de testare oarbă.
     """
     return EVALUATOR_HTML
+
+
+@app.get("/models")
+def get_models():
+    """Returnează lista tuturor celor 11 modele disponibile pentru evaluare."""
+    return {"models": list_available_models()}
 
 
 @app.post("/classify")
@@ -66,8 +61,8 @@ async def classify(file: UploadFile = File(...), model_name: str = "densenet"):
     """
     Endpoint de clasificare oarbă:
       - file: imaginea primită pentru evaluare.
-      - model_name: modelul de clasificare ales (ex: "densenet", "efficientnet", "resnet50", "mobilenet").
-      - Returnează top 1 și top 5 etichete prezise cu scorurile de confidență aferente.
+      - model_name: ID-ul oricăruia dintre cele 11 modele din MODEL_REGISTRY.
+      - Returnează Top-1 și Top-5 etichete prezise cu scorurile de confidență.
     """
     if not file.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="Fișierul trebuie să fie o imagine.")
@@ -78,14 +73,14 @@ async def classify(file: UploadFile = File(...), model_name: str = "densenet"):
         pil_image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
         tensor_img = T.ToTensor()(pil_image).unsqueeze(0)
 
-        # Selectăm modelul corespunzător (default: DenseNet-121)
-        selected_model = MODELS_MAP.get(model_name, model_densenet)
+        # Încărcăm (lazy) modelul cerut din registru
+        selected_model = get_model(model_name)
 
         # Redimensionare la 224x224 și normalizare ImageNet
         resized = F.interpolate(tensor_img, size=(224, 224), mode="bilinear", align_corners=False)
         norm = (resized - IMAGENET_MEAN) / IMAGENET_STD
 
-        # Inferență oarbă în mod no_grad
+        # Inferență oarbă în mod no_grad (fără calcul de gradiente)
         with torch.no_grad():
             outputs = selected_model(norm)
             probs = F.softmax(outputs, dim=1)
@@ -104,5 +99,7 @@ async def classify(file: UploadFile = File(...), model_name: str = "densenet"):
             "top1_confidence": predictions[0]["confidence"],
             "top_predictions": predictions
         }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Eroare la clasificare: {str(e)}")

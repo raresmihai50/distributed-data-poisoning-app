@@ -1,5 +1,17 @@
+<!--
+================================================================================
+Componentă: App.svelte (Svelte 5 + Tailwind CSS v4)
+Descriere: Interfața web principală pentru Distributed Data Poisoning App.
+Rol în proiect:
+  - Încarcă dinamic lista celor 11 modele AI din Java (GET /api/demo/models).
+  - Permite selectarea oricărui subset de modele pentru atacul PGD (White-Box),
+    configurarea epsilon/steps și trimiterea imaginii la Java (POST /api/demo/protect).
+  - Afișează comparația vizuală Înainte/După, timpul de execuție și permite
+    evaluarea oarbă pe portul 8001 cu etichetare automată White-Box / True Black-Box.
+================================================================================
+-->
 <script>
-  // --- SVELTE 5 RUNES (Fără sintaxa veche export let sau $:) ---
+  // --- SVELTE 5 RUNES (fără sintaxa veche export let sau $:) ---
   let selectedFile = $state(null);
   let previewUrl = $state(null);
   let epsilon = $state(0.05);
@@ -8,9 +20,32 @@
   let errorMessage = $state(null);
   let result = $state(null);
 
-  // Stare pentru verificarea oarbă pe portul 8001
+  // Stare pentru verificarea oarbă pe portul 8001 (evaluator.py)
   let isEvaluating = $state(false);
   let evaluationResult = $state(null);
+
+  // Lista tuturor modelelor primită din backend + modelele bifate pentru atac
+  let availableModels = $state([]);
+  let selectedAttackModels = $state(["resnet50", "mobilenet"]);
+
+  // La încărcarea componentei, cerem lista dinamică de modele prin Java (8080)
+  $effect(() => {
+    fetch("http://localhost:8080/api/demo/models")
+      .then((r) => r.json())
+      .then((data) => {
+        availableModels = data.models ?? [];
+      })
+      .catch(() => {});
+  });
+
+  // Adaugă sau elimină un model din lista de atac (toggle)
+  function toggleAttackModel(id) {
+    if (selectedAttackModels.includes(id)) {
+      selectedAttackModels = selectedAttackModels.filter((m) => m !== id);
+    } else {
+      selectedAttackModels = [...selectedAttackModels, id];
+    }
+  }
 
   function handleFileSelect(e) {
     const file = e.target.files?.[0];
@@ -23,20 +58,21 @@
   }
 
   async function protectImage() {
-    if (!selectedFile) return;
+    if (!selectedFile || selectedAttackModels.length === 0) return;
 
     isLoading = true;
     errorMessage = null;
     result = null;
     evaluationResult = null;
 
+    // Construim formularul multipart trimis către Java (port 8080)
     const formData = new FormData();
     formData.append("file", selectedFile);
     formData.append("epsilon", epsilon.toString());
     formData.append("steps", steps.toString());
+    formData.append("models", selectedAttackModels.join(","));
 
     try {
-      // Apelăm orchestratorul Spring Boot din Java (port 8080)
       const res = await fetch("http://localhost:8080/api/demo/protect", {
         method: "POST",
         body: formData,
@@ -59,15 +95,14 @@
 
     isEvaluating = true;
     try {
-      // Convertim imaginea base64 în fișier Blob pentru a o trimite la evaluatorul din Python (port 8001)
+      // Convertim imaginea Base64 într-un Blob PNG pentru a o trimite la evaluator (port 8001)
       const base64Data = result.poisoned_image_base64.split(",")[1];
       const byteCharacters = atob(base64Data);
       const byteNumbers = new Array(byteCharacters.length);
       for (let i = 0; i < byteCharacters.length; i++) {
         byteNumbers[i] = byteCharacters.charCodeAt(i);
       }
-      const byteArray = new Uint8Array(byteNumbers);
-      const blob = new Blob([byteArray], { type: "image/png" });
+      const blob = new Blob([new Uint8Array(byteNumbers)], { type: "image/png" });
 
       const formData = new FormData();
       formData.append("file", blob, "poisoned.png");
@@ -102,7 +137,7 @@
         Distributed Data Poisoning App
       </h1>
       <p class="text-slate-400 text-sm max-w-2xl mx-auto">
-        Protecția activă a imaginilor digitale împotriva proceselor automate de Web Scraping prin tehnici de 
+        Protecția activă a imaginilor digitale împotriva proceselor automate de Web Scraping prin tehnici de
         <span class="text-indigo-400 font-semibold">Adversarial Machine Learning (PGD + Momentum)</span>.
       </p>
     </header>
@@ -120,7 +155,7 @@
       <!-- Upload Box -->
       <label class="border-2 border-dashed border-slate-700 hover:border-indigo-500 rounded-xl p-6 text-center cursor-pointer transition flex flex-col items-center justify-center min-h-[220px]">
         <input type="file" accept="image/*" class="hidden" onchange={handleFileSelect} />
-        
+
         {#if previewUrl}
           <img src={previewUrl} alt="Preview" class="max-h-48 rounded-lg object-contain shadow-md" />
           <span class="text-xs text-slate-400 mt-2">Apasă pentru a alege altă poză</span>
@@ -135,7 +170,7 @@
         {/if}
       </label>
 
-      <!-- Sliders și Buton -->
+      <!-- Sliders, Selector Modele și Buton -->
       <div class="space-y-5">
         <div>
           <div class="flex justify-between items-center text-sm font-semibold mb-1">
@@ -156,7 +191,30 @@
                  class="w-full h-2 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-indigo-500" />
         </div>
 
-        <button onclick={protectImage} disabled={!selectedFile || isLoading}
+        <!-- Selector dinamic de modele pentru atac (Surrogate / White-Box) -->
+        <div>
+          <div class="flex justify-between items-center text-sm font-semibold mb-2">
+            <span class="text-slate-300">Modele de Atac (Surrogate / White-Box):</span>
+            <span class="font-mono text-indigo-400 text-xs">{selectedAttackModels.length} selectate</span>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-40 overflow-y-auto pr-1">
+            {#each availableModels as m}
+              {@const checked = selectedAttackModels.includes(m.id)}
+              <button
+                type="button"
+                onclick={() => toggleAttackModel(m.id)}
+                class="text-left px-2.5 py-1.5 rounded-lg border text-xs transition {checked
+                  ? 'bg-indigo-600/20 border-indigo-500 text-indigo-200 font-semibold'
+                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'}"
+              >
+                <span class="block truncate">{checked ? '✓ ' : ''}{m.label}</span>
+                <span class="block text-[10px] opacity-60 truncate">{m.family}</span>
+              </button>
+            {/each}
+          </div>
+        </div>
+
+        <button onclick={protectImage} disabled={!selectedFile || isLoading || selectedAttackModels.length === 0}
                 class="w-full py-3.5 px-4 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-600 font-semibold rounded-xl transition shadow-lg shadow-indigo-600/20 text-white flex items-center justify-center gap-2">
           {#if isLoading}
             <span class="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></span>
@@ -168,7 +226,7 @@
       </div>
     </section>
 
-    <!-- Rezultatele Comparatiei -->
+    <!-- Rezultatele Comparației -->
     {#if result}
       <section class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
@@ -176,7 +234,7 @@
             <span>⚡ Rezultatul Atacului Adversarial</span>
           </h2>
           <span class="text-xs px-2.5 py-1 bg-emerald-500/10 text-emerald-400 rounded-full border border-emerald-500/20 font-mono">
-            Status: Succes (200 OK)
+            Status: Succes (200 OK) • {result.elapsed_seconds}s
           </span>
         </div>
 
@@ -210,34 +268,30 @@
           </div>
         </div>
 
-        <!-- Butoane Test Scraper Bot (Toate cele 4 modele) -->
+        <!-- Evaluator Dinamic (Toate cele 11 modele: White-Box vs True Black-Box) -->
         <div class="border-t border-slate-800 pt-5 space-y-4">
           <div class="space-y-3">
             <div>
               <h3 class="text-sm font-bold text-white">Verificare Clasificatori AI (Simulare Scraper Bot - Port 8001):</h3>
-              <p class="text-xs text-slate-400">Trimite imaginea otrăvită către oricare dintre cele 4 modele din evaluator pentru identificare oarbă:</p>
+              <p class="text-xs text-slate-400">Trimite imaginea otrăvită către oricare dintre cele 11 modele din evaluator pentru identificare oarbă:</p>
             </div>
-            
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <button onclick={() => runBlindEvaluation('densenet')} disabled={isEvaluating}
-                      class="py-2.5 px-3 bg-amber-600 hover:bg-amber-500 disabled:bg-slate-800 text-white rounded-xl text-xs font-semibold transition shadow">
-                🔍 DenseNet-121 <span class="block text-[10px] font-normal opacity-80">(Black-Box)</span>
-              </button>
 
-              <button onclick={() => runBlindEvaluation('efficientnet')} disabled={isEvaluating}
-                      class="py-2.5 px-3 bg-amber-600 hover:bg-amber-500 disabled:bg-slate-800 text-white rounded-xl text-xs font-semibold transition shadow">
-                🔍 EfficientNet-B0 <span class="block text-[10px] font-normal opacity-80">(Black-Box)</span>
-              </button>
-
-              <button onclick={() => runBlindEvaluation('resnet50')} disabled={isEvaluating}
-                      class="py-2.5 px-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:bg-slate-900 text-slate-200 rounded-xl text-xs font-semibold transition">
-                🎯 ResNet-50 <span class="block text-[10px] font-normal text-slate-400">(White-Box)</span>
-              </button>
-
-              <button onclick={() => runBlindEvaluation('mobilenet')} disabled={isEvaluating}
-                      class="py-2.5 px-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:bg-slate-900 text-slate-200 rounded-xl text-xs font-semibold transition">
-                🎯 MobileNet-V3 <span class="block text-[10px] font-normal text-slate-400">(White-Box)</span>
-              </button>
+            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+              {#each availableModels as m}
+                {@const isWhiteBox = result.models_used?.includes(m.id)}
+                <button
+                  onclick={() => runBlindEvaluation(m.id)}
+                  disabled={isEvaluating}
+                  class="py-2.5 px-3 rounded-xl text-xs font-semibold transition shadow disabled:bg-slate-800 {isWhiteBox
+                    ? 'bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200'
+                    : 'bg-amber-600 hover:bg-amber-500 text-white'}"
+                >
+                  {isWhiteBox ? '🎯' : '🔍'} {m.label}
+                  <span class="block text-[10px] font-normal opacity-80">
+                    ({isWhiteBox ? 'White-Box' : 'True Black-Box'})
+                  </span>
+                </button>
+              {/each}
             </div>
           </div>
 

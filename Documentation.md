@@ -34,15 +34,15 @@ worker-python/
 
 ---
 
-## 2. 🔬 Evoluția Cercetării Practice: De la FGSM la Ensemble PGD
+## 2. 🔬 Evoluția Cercetării Practice: De la FGSM la Ansamblu Dinamic Eterogen
 
-Pe parcursul dezvoltării, am trecut prin 3 etape experimentale succesive:
+Pe parcursul dezvoltării, am trecut prin 4 etape experimentale succesive:
 
 ```mermaid
 flowchart LR
     A["Faza 1: FGSM Clasic<br/>(1 pas + CenterCrop)"] -->|Eșec: tăiere imagine + alunecare semantică minoră| B["Faza 2: PGD Unic<br/>(ResNet-50 + F.interpolate)"]
     B -->|Eșec Black-Box: Adversarial Overfitting| C["Faza 3: Ensemble PGD + Momentum<br/>(ResNet + MobileNet + L1 Grad)"]
-    C -->|Succes Total| D["Transferabil către<br/>DenseNet & EfficientNet"]
+    C -->|Extindere cross-architecture| D["Faza 4: Ansamblu Dinamic Eterogen<br/>(11 Modele: CNN + ViT, White/Black-Box)"]
 ```
 
 1. **Etapa 1 (FGSM cu 1 pas + CenterCrop):**
@@ -51,9 +51,18 @@ flowchart LR
 2. **Etapa 2 (PGD Iterativ pe un singur model):**
    * *Rezolvare:* Am folosit `F.interpolate` biliniar diferențiabil (rezoluția nativă a fost păstrată complet) și $7$ pași de optimizare.
    * *Limitare descoperită:* Atacul funcționa excelent pe ResNet-50 (White-Box), dar când imaginea a fost testată pe un alt model (`MobileNet-V3`), acesta a recunoscut în continuare ursul panda cu o scădere de doar ~5% a încrederii (**Adversarial Overfitting**).
-3. **Etapa 3 (Ensemble PGD + Momentum - Versiunea Curentă Finală):**
+3. **Etapa 3 (Ensemble PGD + Momentum pe 2 modele):**
    * Am calculat eroarea cumulată pe **două familii diferite de rețele** (ResNet-50 + MobileNet-V3) și am acumulat direcția gradientului prin **Momentum (MI-FGSM)**.
    * *Rezultat:* Zgomotul perturbă trăsăturile semantice generale, devenind **transferabil către modele Black-Box complet necunoscute** (precum *DenseNet-121* și *EfficientNet-B0*).
+4. **Etapa 4 (Ansamblu Dinamic Eterogen — 11 Modele cu Selecție White-Box / Black-Box - Versiunea Curentă):**
+   * Am extins registrul din `core/models.py` cu **Lazy Loading** la **11 arhitecturi** din 4 familii distincte, permițând selectarea dinamică din interfața Svelte 5 (via Java 21 $\rightarrow$ Python) a oricărui subset pentru atac (**White-Box / Surrogate**), în timp ce modelele neselectate devin automat ținte de testare **True Black-Box**:
+     * *CNN-uri Clasice & Reziduale:* **ResNet-50**, **ResNet-101**, **VGG-16**, **DenseNet-121**
+     * *CNN-uri Ușoare / Mobile:* **MobileNet-V3-Large**, **EfficientNet-B0**, **RegNet-Y-400MF**, **ShuffleNet-V2**
+     * *CNN-uri Moderne:* **ConvNeXt-Tiny**
+     * *Vision Transformers (Atenție globală):* **ViT-B/16**, **Swin-T**
+   * Pentru eficiența memoriei RAM pe ansambluri mari, `core/attacks.py` acumulează gradientele secvențial (`loss.backward()` pe fiecare model pe rând, exploatând liniaritatea derivatei).
+   * *Rezultat experimental:* Această arhitectură permite experimente comparative riguroase între dimensiunea ansamblului, latență și transferabilitate. De exemplu, pe imaginea de test cu **leul**, folosind **4 modele** în ansamblul de atac (White-Box), zgomotul generat a reușit să păcălească **3 din 7 modele** complet necunoscute (**True Black-Box**).
+   * *Limitare hardware descoperită (motivația pentru Faza 2):* Rularea atacului și a evaluării pe un ansamblu mare de modele eterogene pe CPU **durează considerabil mai mult** și împinge consumul de memorie **până la limita de 16 GB RAM** a sistemului local. Acest blocaj justifică direct trecerea de la procesarea sincronă (HTTP) la arhitectura distribuită asincronă cu cozi de mesaje (**Kafka + MinIO + Workeri distribuiți**) din Faza 2.
 
 ---
 
